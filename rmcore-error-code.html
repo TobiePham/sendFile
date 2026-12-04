@@ -1,0 +1,463 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Tra cứu mã lỗi RemoteSigning</title>
+<style>
+  :root {
+    --bg: #f4f6fa; --card: #fff; --border: #e2e8f0;
+    --text: #1a202c; --muted: #718096;
+    --primary: #2563eb; --primary-dark: #1e40af;
+    --code-bg: #eef2ff;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: 'Segoe UI', Tahoma, sans-serif; background: var(--bg); color: var(--text); padding: 24px; }
+  .container { max-width: 1200px; margin: 0 auto; }
+  h1 { font-size: 22px; margin-bottom: 4px; }
+  .subtitle { color: var(--muted); font-size: 13px; margin-bottom: 20px; }
+  .subtitle code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; font-size: 12px; }
+  .toolbar { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 16px; align-items: center; }
+  #search { flex: 1; min-width: 260px; padding: 10px 14px; border: 1px solid var(--border); border-radius: 8px; font-size: 14px; outline: none; }
+  #search:focus { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(37,99,235,.12); }
+  #resultInfo { font-size: 12.5px; color: var(--muted); margin-bottom: 10px; }
+  table { width: 100%; border-collapse: collapse; background: var(--card); border-radius: 10px; overflow: hidden; box-shadow: 0 1px 3px rgba(0,0,0,.06); }
+  th { background: #f8fafc; text-align: left; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); padding: 10px 14px; border-bottom: 2px solid var(--border); position: sticky; top: 0; }
+  td { padding: 9px 14px; border-bottom: 1px solid var(--border); font-size: 13.5px; vertical-align: top; }
+  tr:hover td { background: #f8faff; }
+  tr.group-row td { background: #eef2ff; font-weight: 600; font-size: 13px; color: var(--primary-dark); padding: 8px 14px; }
+  td.code { font-family: Consolas, monospace; font-weight: 600; white-space: nowrap; color: var(--primary-dark); }
+  td.name { font-family: Consolas, monospace; font-size: 12.5px; color: var(--muted); white-space: nowrap; }
+  td.msg { max-width: 380px; }
+  td.explain { color: #4a5568; max-width: 380px; }
+  .badge { display: inline-block; font-size: 10.5px; padding: 2px 7px; border-radius: 10px; font-weight: 600; }
+  .badge.ok { background: #dcfce7; color: #166534; }
+  .badge.err { background: #fee2e2; color: #991b1b; }
+  .badge.warn { background: #fef3c7; color: #92400e; }
+  .empty { text-align: center; color: var(--muted); padding: 40px; font-size: 14px; }
+  footer { margin-top: 18px; font-size: 11.5px; color: var(--muted); }
+</style>
+</head>
+<body>
+<div class="container">
+  <h1>Tra cứu mã lỗi RemoteSigning</h1>
+  <div class="toolbar">
+    <input id="search" type="text" placeholder="Tìm theo mã lỗi, hằng số, message... (vd: e2010, passcode, 59073)">
+  </div>
+  <div id="resultInfo"></div>
+  <table>
+    <thead>
+      <tr><th style="width:110px">Mã lỗi</th><th style="width:230px">Hằng số</th><th style="width:34%">Message</th><th>Giải thích</th></tr>
+    </thead>
+    <tbody id="tbody"></tbody>
+  </table>
+  <footer>
+    Ghi chú: <b>e1006.1</b> và <b>18001</b> mỗi mã được 2 hằng số dùng chung (đã gộp thành 1 dòng).
+    Mã <b>-1</b> (NoError) là sentinel nội bộ "không có lỗi", không phải lỗi thật.
+    Một số mã số trùng giá trị giữa các hệ thống khác nhau (TCB FAIL=1 vs VNPT/TCT SUCCESS=1;
+    TCT 1001/1002 vs MisaID 1001/1002; VNPT 10001 vs MisaID 10001) — khác nghĩa, phân biệt theo API gọi.
+  </footer>
+</div>
+
+<script>
+// [code, constant, message, explain, group]
+const DATA = [
+// ============ NHÓM 1: RMCore — mã lỗi chính (ErrorCode.cs) ============
+["e200","Success","(mã thành công)","Thành công — không phải lỗi.","rmcore"],
+["e400","BadRequest","Dữ liệu truyền lên không chính xác, vui lòng xem trong trường ValidationFailures.","Request không hợp lệ. Chi tiết lỗi validate nằm trong trường ValidationFailures của response.","rmcore"],
+["e400.3","SigningClientBadRequestError","( Signing client trả BadRequest)","Signing client (ADSS) từ chối request do dữ liệu gửi lên sai.","rmcore"],
+["e401","NotClient","Không tìm thấy client.","ClientId/ClientKey gửi lên không khớp client nào đã đăng ký trên RMCore.","rmcore"],
+["e401.1","ActivationLinkExpried","Link kích hoạt hết hiệu lực.","Link kích hoạt thiết bị đã quá hạn — user phải yêu cầu link mới.","rmcore"],
+["e401.2","ActivationSessionExpried","Phiên kích hoạt hết hiệu lực.","Phiên kích hoạt thiết bị đã quá hạn, cần kích hoạt lại.","rmcore"],
+["e401.3","SessionProcessed","Phiên đã được xử lý.","Phiên ký/kích hoạt đã hoàn tất trước đó — không xử lý lại.","rmcore"],
+["e401.4","SessionProcessing","Phiên đang được xử lý.","Phiên đang được xử lý bởi request khác — chờ rồi thử lại.","rmcore"],
+["e401.5","NotFoundCertRenew","Không tìm thấy chứng thư cũ","Cấp bù/gia hạn CTS nhưng không tìm thấy CTS gốc cần gia hạn.","rmcore"],
+["e401.6","SigningSessionNotFound","Không có phiên ký hoặc phiên ký đã hết hạn!","Phiên ký không tồn tại hoặc đã timeout — client cần khởi tạo phiên ký mới.","rmcore"],
+["e403.1","CertCreationNotAuthorized","Không có quyền kích hoạt CTS","User/client không được phép kích hoạt chứng thư số.","rmcore"],
+["e403.2","StepMismatched","Bước hiện tại không khớp","Request gửi lên không đúng bước trong luồng xử lý (VD: bỏ bước xác thực).","rmcore"],
+["e403.3","MaxSignConfirmCount","Đã vượt quá số lần ký xác thực thông tin CTS.","Vượt giới hạn số lần xác nhận thông tin CTS trong 1 phiên.","rmcore"],
+["e403.4","ClientNotAllowManage","Client không được phép thao tác quản lý client.","Client hiện tại không có quyền gọi API quản lý client khác.","rmcore"],
+["e404","NotFound","(không tìm thấy tài nguyên)","Tài nguyên/API endpoint không tồn tại.","rmcore"],
+["e500","InternalServerError","Có lỗi xảy ra.","Lỗi hệ thống không xác định của RMCore — xem log server.","rmcore"],
+["e500.1","AdssServerError","(ADSS trả về lỗi)","ADSS server xử lý request bị lỗi.","rmcore"],
+["e500.2","AdssNotReturnJsonError","Có lỗi xảy ra, ADSS không trả về JSON","ADSS phản hồi không phải JSON hợp lệ (service lỗi hoặc sai cấu hình).","rmcore"],
+["e500.3","SigningClientInternalError","(Signing client lỗi internal)","Signing client gặp lỗi nội bộ khi xử lý.","rmcore"],
+["e500.4","SignClientRetryError","(retry Signing client thất bại)","RMCore đã retry gọi Signing client nhưng vẫn thất bại.","rmcore"],
+["e1000","CertificateInvalid","Chứng thư số của người dùng không đúng định dạng","CTS gửi lên sai định dạng (certificate parse lỗi).","rmcore"],
+["e1001","NoDocumentInSignRequest","Không tìm thấy tài liệu trong request ký gửi lên","Request ký không chứa tài liệu nào.","rmcore"],
+["e1002","CertificateExpired","Chứng thư số ký đã hết hạn","CTS dùng để ký đã quá hạn hiệu lực.","rmcore"],
+["e1003","UserCertCAToSign","Chứng thư ký đang sử dụng là chứng thư CA","User dùng chứng thư CA (không phải CTS user) để ký — bị từ chối.","rmcore"],
+["e1004","RequestNoSigned","Request không được ký","Request gửi lên thiếu chữ ký số bắt buộc.","rmcore"],
+["e1005","NotFoundDocumentId","Không tìm thấy DocumentId trong request ký","Thiếu DocumentId khi ký tài liệu.","rmcore"],
+["e1006","CertificateUnKnown","Chứng thư ký bị thu hồi hoặc không tìm thấy","CTS không tồn tại hoặc đã bị thu hồi.","rmcore"],
+["e1006.1","CertificateNotSigned / CertificateSigned","Chứng thư ký chưa được / đã được xác thực thông tin","2 hằng số dùng chung mã e1006.1 — ngữ cảnh quyết định nghĩa (chưa xác thực khi yêu cầu ký, đã xác thực khi kích hoạt lại).","rmcore"],
+["e1007","NotFoundTransactionId","Không tìm thấy Id giao dịch","TransactionId không tồn tại trên hệ thống.","rmcore"],
+["e1008","UserKeyInvalid","Số CCMD/CCCD/HC hoặc Mã số thuế không hợp lệ","Định danh cá nhân (CMND/CCCD/HC/MST) không đúng định dạng hoặc không hợp lệ.","rmcore"],
+["e1009","FileSignEmpty","Không truyền file ký","Thiếu file/hash cần ký trong request.","rmcore"],
+["e1010","FileSignOver","Số file vượt quá giới hạn (20 file)","Request ký vượt quá 20 file mỗi lần.","rmcore"],
+["e1011","TransactionIdEmpty","Định danh giao dịch truyền lên không hợp lệ","TransactionId rỗng hoặc sai định dạng.","rmcore"],
+["e1012","TransactionIdExist","Định danh giao dịch đã tồn tại","TransactionId đã được dùng — phải dùng ID mới cho giao dịch mới.","rmcore"],
+["e1013","UserNoDevice","Người dùng chưa đăng ký thiết bị xác thực","User chưa có thiết bị xác thực (mobile) nào để nhận yêu cầu ký.","rmcore"],
+["e1014","RateLimitExceeded","Bạn đã gọi api quá nhiều trong 1 khoảng thời gian.","Vượt giới hạn rate limit của API.","rmcore"],
+["e1015","RequestTypeAndExpireTimeNotMatch","Loại hồ sơ và thời gian hiệu lực cần cấp của CTS không khớp","Loại CTS yêu cầu không khớp với thời hạn hiệu lực truyền lên.","rmcore"],
+["e1016","CertificateInfoInvalid","Thông tin cấp chứng thư số của người dùng không đúng định dạng","Thông tin cấp CTS (tên, định danh...) sai định dạng.","rmcore"],
+["e1017","NotFoundClientWebhookUri","Không tìm thấy client webhook uri.","Client chưa cấu hình webhook URI để nhận callback.","rmcore"],
+["e1018","NotFoundRegisterCertificateUri","Không tìm thấy uri đăng ký chứng thư.","Thiếu URI đăng ký chứng thư trong cấu hình client.","rmcore"],
+["e1019","CertificateCreationInProgress","Có một tiến trình tạo chứng thư số khác đang được thực hiện. Vui lòng chờ trong giây lát và thử lại.","Đang có tiến trình tạo CTS khác cho user — chờ hoàn tất rồi thử lại.","rmcore"],
+["e1020.1","BatchLimitExceeded","Vượt quá giới hạn số lượng chứng thư xác nhận mỗi lô. Vui lòng chia nhỏ lô.","Batch xác nhận CTS vượt giới hạn — cần chia nhỏ.","rmcore"],
+["e1020.2","EmptyBatch","Danh sách chứng thư cần xác nhận không được rỗng.","Batch xác nhận CTS truyền rỗng.","rmcore"],
+["e1020.3","IntegrationUpdateFailed","Dịch vụ tích hợp không phản hồi khi cập nhật trạng thái chứng thư.","Callback sang dịch vụ tích hợp (client) thất bại khi cập nhật trạng thái CTS.","rmcore"],
+["e1021.1","CompensUserMismatched","Thông tin tài khoản không trùng khớp","UserId trên CTS gốc không trùng UserId truyền lên khi cấp bù.","rmcore"],
+["e1021.2","ActiveCertLimitExceeded","Tài khoản đã quá {0} CTS. Vui lòng liên hệ khách hàng để chuyển đổi tài khoản khác","User đã đạt/vượt giới hạn số CTS ACTIVE được cấp.","rmcore"],
+["e2000","ErrorValidateToken","Mã Access Token không đúng định dạng","Access token sai định dạng.","rmcore"],
+["e2001","AccessTokenInvalid","Mã access token không hợp lệ","Access token không hợp lệ (sai chữ ký, không tồn tại...).","rmcore"],
+["e2002","AccessTokenExpired","Mã access token hết hạn","Access token đã hết hạn — cần refresh token.","rmcore"],
+["e2003","Fobidden","Tài khoản người dùng không có quyền truy cập tài nguyên","User không có quyền truy cập tài nguyên này.","rmcore"],
+["e2004","InvalidGrantRefreshToken","Refresh Token không hợp lệ hoặc hết hạn","Refresh token sai hoặc đã hết hạn — phải đăng nhập lại.","rmcore"],
+["e2005","UserNotFound","Không tìm thấy người dùng","UserId không tồn tại trên hệ thống.","rmcore"],
+["e2006","PasscodeIncorrect","Passcode không chính xác","Passcode (mật khẩu CTS) nhập sai.","rmcore"],
+["e2007","SendPasscodeOtpFailed","Gửi OTP thất bại","Gửi OTP (email/SMS) cho user thất bại.","rmcore"],
+["e2008","OtpIncorrect","Mã OTP không chính xác","OTP nhập không đúng.","rmcore"],
+["e2009","UserIsLocked","Tài khoản đã bị khóa","Tài khoản user bị khóa (admin khóa hoặc khóa tạm do sai nhiều lần).","rmcore"],
+["e2010","CertNotFound","Chứng thư số của người dùng không tồn tại","User chưa có CTS hoặc CTS đã bị xóa.","rmcore"],
+["e2011","PasscodeExpired","Passcode đã hết hạn","Passcode đã quá hạn — cần đặt passcode mới.","rmcore"],
+["e2012","SessionUpdatePasscodeExpired","Phiên làm việc hết hạn","Phiên đổi passcode đã timeout — thử lại.","rmcore"],
+["e2013","PasscodeUsedBefore","Passcode mới không được trùng với 2 passcode gần nhất","Passcode mới trùng passcode cũ trong 2 lần gần nhất — bị từ chối.","rmcore"],
+["e2014","PasscodeWrongExceed","Nhập sai passcode quá số lần cho phép","Vượt số lần nhập sai passcode cho phép — CTS/tài khoản bị khóa tạm.","rmcore"],
+["e2015","OtpExpired","Mã OTP đã hết hạn","OTP quá hạn hiệu lực — yêu cầu OTP mới.","rmcore"],
+["e2016","OtpLocked","(OTP bị khóa)","Nhập sai OTP quá nhiều lần — OTP bị khóa tạm thời.","rmcore"],
+["e2017","SigningLimitReached","Đã hết lượt ký","Hết lượt ký trong gói/hạn mức ký của CTS.","rmcore"],
+["e2018","SigningSessionNotSupport","Không hỗ trợ ký phiên","Client/CTS không hỗ trợ tính năng ký phiên.","rmcore"],
+["e2019","SigningTransactionFinished","Yêu cầu ký đã kết thúc","Giao dịch ký đã hoàn tất — không thao tác thêm được.","rmcore"],
+["e2020","SigningLimitNotEnough","Lượt ký còn lại không đủ để thực hiện yêu cầu... (dynamic: còn {remaining}/{quota}, cần {required})","Số lượt ký còn lại không đủ cho request ký nhiều tài liệu.","rmcore"],
+["e2021","CertificateIsSuspend","Chứng thư số đang tạm khóa","CTS bị tạm khóa (suspend) — không ký được tới khi mở lại.","rmcore"],
+["e2022","UserEmailNotFound","Tài khoản chưa có địa chỉ email. Vui lòng liên hệ quản trị viên.","Yêu cầu OTP qua email nhưng user chưa có email — dùng OtpMethod=email khi user.Email rỗng.","rmcore"],
+["e2023","SigningNormalLimitExceeded","CTS đang tồn {0} yêu cầu ký chờ xác nhận... (dynamic)","CTS đang có quá nhiều yêu cầu ký thường chờ xác nhận — phải xử lý các yêu cầu tồn trước.","rmcore"],
+["e2024","InvalidPaddingScheme","PaddingScheme phải là PSS hoặc PKCS1.","Giá trị PaddingScheme không hợp lệ — chỉ nhận PSS hoặc PKCS1.","rmcore"],
+["Mobile-err-01","AccessTokenNotFound","AccessToken Not Found","Thiếu access token trong request (luồng mobile).","rmcore"],
+["Mobile-err-02","TwoFactorEmail","(yêu cầu xác thực 2 lớp qua email)","Bật xác thực 2 lớp qua email — cần nhập mã gửi về email.","rmcore"],
+["Mobile-err-03","TwoFactorPhoneNumber","(yêu cầu xác thực 2 lớp qua SMS)","Bật xác thực 2 lớp qua SMS — cần nhập mã gửi về điện thoại.","rmcore"],
+["Mobile-err-04","TwoFactorGoogleApp","(yêu cầu xác thực 2 lớp qua Google Authenticator)","Bật xác thực 2 lớp qua app Google Authenticator.","rmcore"],
+["Mobile-err-05","CurrentVersionNoNeedUpdate","Không cần nâng cấp phiên bản.","Phiên bản app hiện tại đã mới — không cần update.","rmcore"],
+["Mobile-err-06","MaximunNumberOfDeviceReached","Số lượng thiết bị đăng ký đã đạt tối đa.","User đã đăng ký đủ số thiết bị cho phép — phải gỡ thiết bị cũ trước.","rmcore"],
+["es401","ESUnauthorized","Tài khoản chưa được ủy quyền.","Chưa ủy quyền (Sync Sign Service — ký tự động).","es"],
+["es401.1","ESTokenNotFound","Không tìm thấy token.","Thiếu token trong request ký tự động.","es"],
+["es401.2","ESTokenInvalid","Token không hợp lệ.","Token ký tự động sai hoặc không tồn tại.","es"],
+["es401.3","ESTokenExpired","Token đã hết hạn.","Token ký tự động đã hết hạn.","es"],
+["es401.4","ESClientNotFound","Không tìm thấy client.","ClientId của luồng ký tự động không tồn tại.","es"],
+["es401.5","ESUserNotFound","Không tìm thấy người dùng.","User của luồng ký tự động không tồn tại.","es"],
+["es403","ESForbidden","Không có quyền truy cập.","Không có quyền thực hiện thao tác ký tự động.","es"],
+["es403.1","ESCertificateInvalid","Chứng thư số của bạn không có quyền thực hiện ký tự động.","CTS không được cấu hình cho phép ký tự động (AllowAutoSigning).","es"],
+["es500","ESInternalServerError","Có lỗi xảy ra.","Lỗi hệ thống của Sync Sign Service.","es"],
+["-1","NoError","(sentinel nội bộ)","Không có lỗi — giá trị sentinel nội bộ, không trả về như lỗi thật.","rmcore"],
+// ADSS cert codes định nghĩa trong ErrorCode.cs
+["41018","ADSS_CERT_INVALID","(chứng thư không hợp lệ theo ADSS)","ADSS xác định chứng thư không hợp lệ.","adss"],
+["41027","ADSS_CERT_EXPIRED","(chứng thư hết hạn theo ADSS)","ADSS xác định chứng thư đã hết hạn.","adss"],
+["41028","ADSS_CERT_CA","(chứng thư là CA theo ADSS)","ADSS từ chối vì chứng thư là chứng thư CA.","adss"],
+["41038","ADSS_CERT_REVOKED","(chứng thư bị thu hồi theo ADSS)","ADSS xác định chứng thư đã bị thu hồi.","adss"],
+
+// ============ NHÓM 2: ErrorCodeV2 — mã chuẩn hóa VNPT (int) ============
+["1","SUCCESS / TCT Success","(mã thành công)","Mã thành công — dùng chung cho chuẩn VNPT (ErrorCodeV2) và TCT (TCTErrorCode).","v2"],
+["53","TWO_FACTOR_REQUIRED","(yêu cầu xác thực 2 lớp)","Cần xác thực 2 yếu tố trước khi tiếp tục.","v2"],
+["10001","ACCOUNT_INACTIVED","(tài khoản không hoạt động)","Tài khoản bị vô hiệu hóa (chuẩn VNPT).","v2"],
+["10002","ACCOUNT_BLOCKED","(tài khoản bị khóa)","Tài khoản bị khóa (chuẩn VNPT).","v2"],
+["13001","CERT_NOT_FOUND","(không tìm thấy CTS)","Chứng thư số không tồn tại (chuẩn VNPT).","v2"],
+["13002","CERT_AND_ACCOUNT_NOT_MATCHED","(CTS không thuộc tài khoản)","Chứng thư không thuộc về người dùng thực hiện yêu cầu.","v2"],
+["13003","CERT_EXPIRED","(CTS hết hạn)","Chứng thư số đã hết hạn (chuẩn VNPT).","v2"],
+["13004","CERT_INVALID","(CTS không hợp lệ)","Chứng thư số không hợp lệ (chuẩn VNPT).","v2"],
+["13005","CERT_NOT_SIGNED","(CTS chưa xác thực thông tin)","Chứng thư chưa được xác thực thông tin (ký giấy xác nhận).","v2"],
+["13006","CERT_REVOKED","(CTS bị thu hồi)","Chứng thư số đã bị thu hồi (chuẩn VNPT).","v2"],
+["16001","TRANSAC_INFO_NOT_FOUND","(không tìm thấy thông tin giao dịch)","Thông tin giao dịch ký không tồn tại.","v2"],
+["17001","USER_NO_DEVICE","(user chưa có thiết bị xác thực)","Người dùng chưa đăng ký thiết bị xác thực.","v2"],
+["18001","SIGNING_LIMIT_REACHED / SIGNING_LIMIT_NOT_ENOUGH","(hết lượt ký / lượt ký không đủ)","2 hằng số dùng chung mã 18001 — hết lượt ký hoặc lượt ký còn lại không đủ.","v2"],
+["18002","CERT_SUSPENDED","(CTS tạm khóa)","Chứng thư số đang bị tạm khóa (chuẩn VNPT).","v2"],
+["19001","INVALID_PADDING_SCHEME","(PaddingScheme không hợp lệ)","PaddingScheme không phải PSS/PKCS1 (chuẩn VNPT).","v2"],
+["50000","INTERNAL_SERVER_ERROR","(lỗi hệ thống)","Lỗi hệ thống (chuẩn VNPT).","v2"],
+
+// ============ NHÓM 3: TCTErrorCode — mã cho TCT kết nối ============
+["1001","RequestInvalid","(request không hợp lệ)","Dữ liệu request TCT gửi lên không hợp lệ.","tct"],
+["1002","AppIdNotFound","(không tìm thấy AppId)","AppId của TCT không tồn tại/không cấu hình.","tct"],
+["1005","PasswordIncorrect","(mật khẩu không đúng)","Mật khẩu TCT gửi lên sai.","tct"],
+["1006","UserInactive","(user không hoạt động)","Tài khoản TCT đang bị vô hiệu hóa.","tct"],
+["1016","CertNotFound","(không tìm thấy CTS)","Chứng thư số không tồn tại (TCT).","tct"],
+["1017","CertExpired","(CTS hết hạn)","Chứng thư số hết hạn (TCT).","tct"],
+["1018","CertInvalid","(CTS không hợp lệ)","Chứng thư số không hợp lệ (TCT).","tct"],
+["1019","CertRevoked","(CTS bị thu hồi)","Chứng thư số bị thu hồi (TCT).","tct"],
+["1020","NeedTwoFactor","(yêu cầu xác thực 2 lớp)","Cần xác thực 2 yếu tố (TCT).","tct"],
+["1021","SigningLimitReached","(hết lượt ký)","Hết lượt ký (TCT).","tct"],
+["1022","SigningSessionNotFound","(không tìm thấy phiên ký)","Phiên ký không tồn tại hoặc hết hạn (TCT).","tct"],
+["1023","CertSuspended","(CTS tạm khóa)","Chứng thư số tạm khóa (TCT).","tct"],
+["5000","UnknowError","(lỗi không xác định)","Lỗi không xác định (TCT).","tct"],
+
+// ============ NHÓM 4: TCBCallbackResponseCode — mã callback cho TCB ============
+["0","SUCCESS / MisaID Success","(thành công)","Mã thành công — dùng chung cho TCB callback và MisaID.","tcb"],
+["1","FAIL (TCB callback)","(thất bại)","Callback TCB xử lý thất bại. LƯU Ý: trùng số với mã SUCCESS=1 của VNPT/TCT — phân biệt theo ngữ cảnh API.","tcb"],
+["2","SIGNING_TIMEOUT","(quá hạn ký)","Yêu cầu ký quá thời gian chờ xác thực (timeout).","tcb"],
+["3","USER_CANCELED","(người dùng hủy)","User hủy xác thực trên mobile.","tcb"],
+["4","CERT_EXPIRED","(CTS hết hạn)","Chứng thư hết hạn khi ký.","tcb"],
+["5","INVALID_KEY_ALIAS","(key alias không hợp lệ)","Key alias (khóa ký trên SAM) không hợp lệ/không tồn tại.","tcb"],
+["6","PASSCODE_WRONG_EXCEED","(sai passcode quá lần)","Nhập sai passcode vượt số lần cho phép.","tcb"],
+
+// ============ NHÓM 5: ADSS/SAM passthrough (AdssErrorCode) ============
+["41127","TRAN_ID_INVALID","Transaction ID is invalid","Transaction ID gửi lên ADSS không hợp lệ.","adss"],
+["41139","SIGNING_TIMEOUT","[Error-41139] signing request authorise timeout","Yêu cầu ký quá thời gian chờ user xác thực (luồng ADSS cũ).","adss"],
+["41140","CERT_NOT_FOUND","Certificate not found","Không tìm thấy chứng thư trên ADSS.","adss"],
+["58061","CRED_AUTHORIZE_TIMEOUT","Failed to authorise user credentials - timeout","Xác thực user trên mobile quá thời gian cho phép.","adss"],
+["58062","USER_CANCELED","[Error-58062] User cancelled mobile authorisation","User bấm hủy trên app mobile.","adss"],
+["58063","SIGNING_CANCELED_BY_ADMIN","[Error-58063] Transaction canceled by administrator","Quản trị viên hủy giao dịch ký.","adss"],
+["59001","InternalServerError","An internal server error occurred while processing the request","Lỗi nội bộ ADSS/SAM.","adss"],
+["59002","SamServiceStopped","SAM service is stopped","Service SAM trên ADSS đang dừng.","adss"],
+["59003","SamServiceNotEnabledInLicense","SAM service is not enabled in license","License ADSS không bật SAM service.","adss"],
+["59004","SamServiceLicenseExpired","SAM service license has expired","License SAM đã hết hạn.","adss"],
+["59005","SamServiceNotEnabledInSystem","SAM service is not enabled in system","SAM chưa bật trong cấu hình hệ thống ADSS.","adss"],
+["59006","SamServiceNotAllowed","SAM service is not allowed","Không được phép dùng SAM service.","adss"],
+["59007","SaltValueNotFound","Salt value not found","Không tìm thấy salt value khi validate SAD.","adss"],
+["59008","LicenseLimitReachedForSigningTransactions","License limit reached for signing transactions","Vượt giới hạn số giao dịch ký theo license.","adss"],
+["59009","UserIdDoesNotExist","User ID does not exist","User ID không tồn tại trên ADSS.","adss"],
+["59010","InvalidSaltValue","Invalid salt value","Salt value trong SAD không hợp lệ.","adss"],
+["59011","UserIdAlreadyRegistered","User ID already registered","User ID đã đăng ký thiết bị trên ADSS.","adss"],
+["59012","DigestMethodNotFound","Digest method not found","Không tìm thấy digest method khi validate SAD.","adss"],
+["59013","KeyAliasDoesNotExist","Key alias does not exist","Key alias (khóa ký) không tồn tại trên ADSS.","adss"],
+["59014","InvalidTransactionId","Invalid transaction ID","Transaction ID không hợp lệ.","adss"],
+["59015","ClientIdNotFound","Client ID not found","Client ID không tồn tại khi validate SAD.","adss"],
+["59016","ClientIdMismatch","Client ID does not match","Client ID trong SAD không khớp request.","adss"],
+["59017","UserIdNotFound","User ID not found","Không tìm thấy user khi validate SAD.","adss"],
+["59018","UserIdMismatch","User ID does not match","User ID trong SAD không khớp request.","adss"],
+["59019","ValidFromDateNotFound","Valid-from date not found","Thiếu ngày hiệu lực trong SAD.","adss"],
+["59020","InvalidValidFromDateFormat","Invalid date format for valid-from date","Sai định dạng ngày hiệu lực.","adss"],
+["59021","ValidFromDateNotYetElapsed","Valid-from date is not yet elapsed","Ngày hiệu lực chưa đến.","adss"],
+["59022","ValidToDateNotFound","Valid-to date not found","Thiếu ngày hết hạn trong SAD.","adss"],
+["59023","InvalidValidToDateFormat","Invalid date format for valid-to date","Sai định dạng ngày hết hạn.","adss"],
+["59024","ValidityPeriodExpired","Validity period expired","Thời hạn hiệu lực của SAD đã hết.","adss"],
+["59025","SignatureNotFound","Signature not found","Thiếu chữ ký trong SAD.","adss"],
+["59026","DeviceCertificateNotFound","Device certificate not found for signature verification","Thiếu chứng thư thiết bị để verify SAD.","adss"],
+["59027","InvalidSignature","Invalid signature","Chữ ký SAD không hợp lệ.","adss"],
+["59028","CertificateIdNotFound","Certificate ID not found","Thiếu certificate ID trong SAD.","adss"],
+["59029","CertificateIdMismatch","Certificate ID does not match","Certificate ID trong SAD không khớp request.","adss"],
+["59030","HashNotFound","Hash not found","Thiếu hash trong SAD.","adss"],
+["59031","HashMismatch","Hash does not match with the hash found in the request","Hash trong SAD không khớp request.","adss"],
+["59032","KeyPairWithSameAliasExists","A key pair with same alias already exists","Key pair trùng alias đã tồn tại.","adss"],
+["59033","InvalidUserIdOrPassword","User ID or password is invalid","User ID hoặc mật khẩu ADSS sai.","adss"],
+["59034","UserCertificatesDoNotExist","User certificate(s) does not exist","User chưa có chứng thư trên ADSS.","adss"],
+["59035","LicenseLimitReachedForKeyPairGeneration","License limit reached for key pair generation","Vượt giới hạn tạo key pair theo license.","adss"],
+["59036","UserStatusInactiveOrBlocked","User status is inactive or blocked","User trên ADSS bị inactive/blocked.","adss"],
+["59037","SigningKeyInactive","Signing key is inactive","Khóa ký đang inactive.","adss"],
+["59038","LicenseLimitReachedForUserRegistration","License limit reached for user registration","Vượt giới hạn đăng ký user theo license.","adss"],
+["59039","UserRegistrationNotEnabledInLicense","User registration is not enabled in license","License không bật đăng ký user.","adss"],
+["59040","ClientIdNotFoundInRequest","Client ID not found in the request","Thiếu Client ID trong request.","adss"],
+["59041","UserIdNotFoundInRequest","User ID not found in the request","Thiếu User ID trong request.","adss"],
+["59042","KeyAliasNotFoundInRequest","Key alias not found in the request","Thiếu key alias trong request.","adss"],
+["59043","SigningNotEnabledInLicense","Signing is not enabled in license","License không bật tính năng ký.","adss"],
+["59044","UserPasswordNotFoundInRequest","User password not found in the request","Thiếu mật khẩu user trong request.","adss"],
+["59045","KeyPairGenerationNotEnabledInLicense","Key pair generation is not enabled in license","License không bật tạo key pair.","adss"],
+["59046","DeviceStatusInactive","Device status is inactive","Thiết bị đang inactive khi validate SAD.","adss"],
+["59047","DataToBeSignedNotFound","Data to be signed not found in the request","Thiếu dữ liệu cần ký trong request.","adss"],
+["59048","UserMobileNumberNotFoundInRequest","User mobile number not found in the request","Thiếu số điện thoại user trong request.","adss"],
+["59049","KeyAliasExceedsLimit","Key alias exceeds the allowed limit","Key alias vượt giới hạn độ dài.","adss"],
+["59050","UserIdExceedsLimit","User ID exceeds the allowed limit","User ID vượt giới hạn độ dài.","adss"],
+["59051","UserNameExceedsLimit","User name exceeds the allowed limit","Tên user vượt giới hạn độ dài.","adss"],
+["59052","UserPasswordExceedsLimit","User password exceeds the allowed limit","Mật khẩu vượt giới hạn độ dài.","adss"],
+["59053","UserMobileNumberExceedsLimit","User mobile number exceeds the allowed limit","Số điện thoại vượt giới hạn độ dài.","adss"],
+["59054","InvalidUserEmail","Invalid user email","Email user không hợp lệ.","adss"],
+["59055","UserEmailExceedsLimit","User email exceeds the allowed limit","Email vượt giới hạn độ dài.","adss"],
+["59056","TransactionIdNotFoundInRequest","Transaction ID not found in the request","Thiếu transaction ID trong request.","adss"],
+["59058","UserStatusExceedsLimit","User status exceeds the allowed limit","Trạng thái user vượt giới hạn độ dài.","adss"],
+["59059","InvalidUserStatus","Invalid user status","Trạng thái user không hợp lệ.","adss"],
+["59060","UserDataNotFoundInRequest","User data not found in the request","Thiếu dữ liệu user trong request.","adss"],
+["59061","NewPasswordNotFoundInRequest","New password not found in the request","Thiếu mật khẩu mới trong request.","adss"],
+["59062","BiometricCapabilityNotSupported","Biometric capability is not supported by this device","Thiết bị không hỗ trợ sinh trắc học.","adss"],
+["59063","DeviceCertificateNotFoundInRequest","Device certificate not found in the request","Thiếu chứng thư thiết bị khi đăng ký.","adss"],
+["59064","InvalidDeviceCertificate","Invalid device certificate","Chứng thư thiết bị không hợp lệ.","adss"],
+["59065","DeviceInformationMissing","Device information is missing in the request","Thiếu thông tin thiết bị khi đăng ký.","adss"],
+["59066","DeviceIdMissing","Device ID is missing in the request","Thiếu Device ID khi đăng ký.","adss"],
+["59067","DeviceNameMissing","Device name is missing in the request","Thiếu tên thiết bị khi đăng ký.","adss"],
+["59068","DeviceAlreadyRegistered","Device already registered","Thiết bị đã đăng ký rồi.","adss"],
+["59069","DeviceDoesNotExist","Device does not exist","Thiết bị không tồn tại trên ADSS.","adss"],
+["59070","SignatureActivationDataNotFound","Signature activation data not found in the request","Thiếu SAD trong request.","adss"],
+["59071","DeviceCertificateExpired","Device certificate is expired","Chứng thư thiết bị hết hạn.","adss"],
+["59072","AuthorisationRequestNotFound","Authorisation request not found against the transaction ID","Không tìm thấy yêu cầu xác thực cho transaction ID.","adss"],
+["59073","AuthorisationRequestExpired / SIGNING_TIMEOUT_SAM","[Error-59073] signing request authorise timeout","Yêu cầu xác thực ký (SAM) quá thời gian chờ.","adss"],
+["59074","NoPendingAuthorisationForUser","No pending authorisation found for the registered user","User không có yêu cầu xác thực nào đang chờ.","adss"],
+["59075","FailedToComputeSignature","Failed to compute the signature","ADSS tính chữ ký thất bại.","adss"],
+["59076","FailedToGenerateOtp","Failed to generate OTP","ADSS sinh OTP thất bại.","adss"],
+["59077","FailedToStoreOtpInDatabase","Failed to store OTP in database","ADSS lưu OTP vào DB thất bại.","adss"],
+["59078","FailedToSendOtp","Failed to send OTP to user mobile or email","Gửi OTP tới user thất bại.","adss"],
+["59079","MobileNumberNotFoundForOtp","Mobile number not found for the registered user to send OTP","User chưa có số điện thoại để gửi OTP.","adss"],
+["59080","InvalidOrExpiredOtp","OTP is either invalid or expired","OTP sai hoặc hết hạn.","adss"],
+["59081","CertificateNotFoundInRequest","Certificate not found in the request","Thiếu chứng thư trong request.","adss"],
+["59082","SecureElementNotSupported","Secure element is not supported by this device","Thiết bị không hỗ trợ secure element.","adss"],
+["59083","DeviceCertificateNotYetValid","Device certificate is not yet valid","Chứng thư thiết bị chưa đến ngày hiệu lực.","adss"],
+["59084","InvalidDtbsBase64","DTBS is an invalid base64 data","Dữ liệu DTBS không phải base64 hợp lệ.","adss"],
+["59085","SigningKeyNotCertified","Signing key is not certified","Khóa ký chưa được certify.","adss"],
+["59086","SmsOtpNotFoundInRequest","SMS OTP not found in the request","Thiếu SMS OTP trong request.","adss"],
+["59087","EmailOtpNotFoundInRequest","Email OTP not found in the request","Thiếu Email OTP trong request.","adss"],
+["59088","EmailNotFoundInRequest","Email not found in the request","Thiếu email trong request.","adss"],
+["59089","XmlSchemaValidationFailed","XML schema validation failed","Dữ liệu XML không đúng schema.","adss"],
+["59090","XmlParseFailed","Failed to parse the XML","Parse XML thất bại.","adss"],
+["59091","EmailAddressNotFoundForOtp","Email address not found for the registered user to send OTP","User chưa có email để gửi OTP.","adss"],
+["59092","ProfileDoesNotExist","Profile does not exist","Profile ADSS không tồn tại.","adss"],
+["59093","ProfileIdNotFoundInRequest","Profile ID not found in the request","Thiếu Profile ID trong request.","adss"],
+["59094","BulkSigningNotAllowedInProfile","Bulk signing is not allowed in profile","Profile không cho phép bulk signing.","adss"],
+["59095","BulkSigningLimitExceeded","Number of hashes exceeds the allowed bulk signing limit in profile","Số hash vượt giới hạn bulk signing của profile.","adss"],
+["59096","PssPaddingNotSupportedWithEcdsaKeys","PSS Padding not supported with ECDSA keys","Không dùng PSS với khóa ECDSA.","adss"],
+["59097","HashAlgorithmNotSelectedForPssPadding","Hash algorithm is not selected in profile for PSS padding","Profile chưa chọn hash algorithm cho PSS.","adss"],
+["59098","FailedToGenerateKeyPair","Failed to generate key pair","ADSS tạo key pair thất bại.","adss"],
+["59099","TransactionIdNotFound","Transaction ID not found","Không tìm thấy transaction khi validate SAD.","adss"],
+["59100","TransactionIdMismatch","Transaction ID does not match","Transaction ID trong SAD không khớp request.","adss"],
+["59101","InvalidUserMobileNumber","Invalid user mobile number","Số điện thoại user không hợp lệ.","adss"],
+["59102","InvalidUserId","Invalid user ID","User ID không hợp lệ.","adss"],
+["59103","InvalidClientId","Invalid client ID","Client ID không hợp lệ.","adss"],
+["59104","UserEmailAlreadyExists","User email already exists","Email user đã tồn tại trên ADSS.","adss"],
+["59105","InvalidUserCertificate","Invalid user certificate","Chứng thư user không hợp lệ.","adss"],
+["59106","NewAndOldPasswordMustBeDifferent","New and old user password must be different","Mật khẩu mới phải khác mật khẩu cũ.","adss"],
+["59107","InvalidKeyAlias","Invalid key alias","Key alias không hợp lệ.","adss"],
+["59108","InvalidDeviceId","Invalid device ID","Device ID không hợp lệ.","adss"],
+["59109","InvalidBase64Data","Invalid base64 data","Dữ liệu base64 không hợp lệ.","adss"],
+["59110","NewUserPasswordExceedsLimit","New user password exceeds the allowed limit","Mật khẩu mới vượt giới hạn độ dài.","adss"],
+["59111","CertificateChainNotFoundInRequest","Certificate chain not found in the request","Thiếu certificate chain trong request.","adss"],
+["59112","InvalidUserCertificateChain","Invalid user's certificate chain","Certificate chain không hợp lệ.","adss"],
+["59113","ApplicationNameExceedsLimit","Application name exceeds the allowed limit","Tên ứng dụng vượt giới hạn độ dài.","adss"],
+["59114","UserCertificateInvalid","User certificate is invalid","Chứng thư user không hợp lệ.","adss"],
+["59115","UserCertificateNotYetValid","User certificate is not yet valid","Chứng thư user chưa đến ngày hiệu lực.","adss"],
+["59116","UserCertificateExpired / ADSS_SAM_CERT_EXPIRED","User certificate is expired","Chứng thư user đã hết hạn (RMCore định nghĩa lại thành hằng ADSS_SAM_CERT_EXPIRED).","adss"],
+["59117","InvalidOtpType","Invalid OTP type","Loại OTP không hợp lệ.","adss"],
+["59118","AllowedDevicesCountElapsed","Allowed devices count elapsed","Vượt số thiết bị cho phép của user.","adss"],
+["59119","InvalidNumSignatures","Invalid NumSignatures (truyền quá, hoặc không truyền document lên)","NumSignatures không khớp số document truyền lên.","adss"],
+["59120","ExtendTransactionNotAllowed","Extend transaction is not allowed. Profile requires user authorisation for every transaction","Profile yêu cầu xác thực mỗi transaction — không cho extend.","adss"],
+["59121","SadAlreadyUsed","SAD has already been used to extend the transaction","SAD đã dùng để extend transaction rồi.","adss"],
+["59122","RemainingSignaturesCountInsufficient","Remaining signatures count is zero or less than the hashes received","Số chữ ký còn lại không đủ cho số hash gửi lên.","adss"],
+["59123","SadExpired","SAD has been expired and cannot be used to extend transaction","SAD hết hạn, không thể extend.","adss"],
+["59124","HashMissingInRequest","Hash is missing in the request","Thiếu hash trong request.","adss"],
+["59125","NumberOfHashesExceedsRemainingSignatures","Number of hash(es) is greater than the remaining signatures","Số hash vượt số chữ ký còn lại của transaction.","adss"],
+["59126","NumSignaturesMismatch","NumSignatures in SAD is not equal to NumSignatures received in request","NumSignatures trong SAD không khớp request.","adss"],
+["59128","RequestNotAuthorised","Request is not authorised using Go>Sign mobile App or through external IdP (required for SCAL 2)","Yêu cầu chưa được xác thực qua mobile app hoặc IdP (SCAL 2).","adss"],
+["59129","AuthorisationCertificateNotFound","Authorisation Certificate not found","Thiếu chứng thư xác thực (SCAL 2).","adss"],
+["59130","AuthorisationCertificateNotYetValid","Authorisation Certificate is not yet valid","Chứng thư xác thực chưa hiệu lực.","adss"],
+["59131","AuthorisationCertificateExpired","Authorisation Certificate is expired","Chứng thư xác thực hết hạn.","adss"],
+["59132","NumSignaturesMissingInRequest","NumSignatures is missing in the request","Thiếu NumSignatures trong request.","adss"],
+["59133","Scal1NotAllowedWithUserDelegatedAuth","SCAL 1 cannot be used with user delegated authentication through IdP","Không dùng SCAL 1 với xác thực ủy quyền qua IdP.","adss"],
+["59134","RequestNotAuthorisedUsingGoSign","Request is not authorised using Go>Sign mobile App","Yêu cầu chưa xác thực qua mobile app.","adss"],
+["59135","IdpCertificateNotFound","IdP certificate not found","Không tìm thấy chứng thư IdP.","adss"],
+["59136","UserAssertionDateInvalid","Failed to validate user assertion - assertion date is expired or not yet valid","Assertion của user hết hạn hoặc chưa hiệu lực.","adss"],
+["59137","UserAssertionSigningCertMismatch","User assertion Signing Certificate doesn't match with the one configured in profile","Chứng thư ký assertion không khớp profile.","adss"],
+["59138","UserAssertionNotSigned","User assertion is not signed","Assertion chưa được ký.","adss"],
+["59139","UserIdMismatchInAssertion","User ID in assertion does not match with the user ID found in the request","User ID trong assertion không khớp request.","adss"],
+["59140","UserAssertionStructureInvalid","User assertion structure is invalid","Cấu trúc assertion không hợp lệ.","adss"],
+["59141","UserAssertionNonceInvalid","Failed to validate nonce in user assertion","Nonce trong assertion không hợp lệ.","adss"],
+["59142","SadMissingUserAssertion","SAD does not contain a user assertion","SAD thiếu user assertion.","adss"],
+["59143","UserAssertionInvalidReference","User assertion does not contain a valid reference with SAD","Assertion không có reference khớp SAD.","adss"],
+["59144","IdpCertificateNotYetValid","IdP Certificate is not yet valid","Chứng thư IdP chưa hiệu lực.","adss"],
+["59145","IdpCertificateExpired","IdP Certificate is expired","Chứng thư IdP hết hạn.","adss"],
+["59146","ClientIdMismatchInRequest","Client ID in request does not match with the Client ID present in SAD","Client ID trong request không khớp SAD.","adss"],
+["59147","ESealOptionNotEnabled","eSeal option is not enabled in the license","License không bật eSeal.","adss"],
+["59148","DataToBeDisplayedExceedsLimit","Data to be displayed exceeds the allowed limit","Dữ liệu hiển thị vượt giới hạn.","adss"],
+["59149","KeyAliasNotExistForUserId","Key alias does not exist against the user ID","Key alias không tồn tại cho user.","adss"],
+["59150","UnableToGetUserIdFromTokenId","Unable to get user ID from tokenId using the configured attribute","Không lấy được user ID từ tokenId.","adss"],
+["86000","TlsClientAuthCertExpired","TLS client authentication certificate has expired","Chứng thư TLS client hết hạn.","adss"],
+["86001","TlsCertCnMismatchWithClientId","TLS certificate CN does not match with client ID","CN chứng thư TLS không khớp client ID.","adss"],
+["86002","TlsClientCertRevoked","TLS client certificate is revoked","Chứng thư TLS client bị thu hồi.","adss"],
+["86003","TlsClientCertRevocationUnknown","Revocation status for TLS client certificate is unknown","Không xác định được trạng thái thu hồi chứng thư TLS.","adss"],
+["86004","TlsClientCertClientIdMismatch","Client ID does not match with the client identified by TLS client certificate","Client ID không khớp chứng thư TLS.","adss"],
+["86005","TlsClientCertMismatchWithConfig","TLS client certificate does not match with the configured client certificate","Chứng thư TLS không khớp cấu hình.","adss"],
+["86011","ClientIdDoesNotExist","Client ID does not exist","Client ID không tồn tại trên ADSS.","adss"],
+["86012","DatabaseCommunicationError","An error occurred while communicating with database","Lỗi kết nối DB của ADSS.","adss"],
+["86015","AuthenticateClientIdNotFoundInRequest","Client ID is not found in the request","Thiếu Client ID khi authenticate.","adss"],
+["86017","ClientMarkedInactive","Client is marked inactive","Client bị đánh dấu inactive.","adss"],
+["86018","ServiceNotAllowedToClient","Service is not allowed to this client","Service không được phép cho client này.","adss"],
+["86019","ServiceProfileDoesNotExist","Service profile does not exist","Service profile không tồn tại.","adss"],
+["86020","ServiceProfileInactive","Service profile is inactive","Service profile đang inactive.","adss"],
+["86021","ProfileNotAllowedToClient","Profile is not allowed to this client","Profile không được phép cho client này.","adss"],
+["86022","DefaultProfileNotConfiguredOrFound","Default profile not configured and neither found in request","Chưa cấu hình default profile và request cũng không có.","adss"],
+["86023","DefaultProfileInactive","Default profile is inactive","Default profile đang inactive.","adss"],
+
+// ============ NHÓM 6: MisaID — mã xác thực passthrough (MISAIDConstants.cs) ============
+["99","InvalidInputRequest","(dữ liệu vào không hợp lệ)","Input request không hợp lệ.","misaid"],
+["100","InvalidClient","Client không hợp lệ","Client ID MisaID không hợp lệ.","misaid"],
+["101","EmailOrPhoneNumberNotFormated","Email hoặc số điện thoại không đúng định dạng","Email/SĐT sai định dạng.","misaid"],
+["102","UserOrPasswordNotMatched","Tên đăng nhập hoặc mật khẩu không đúng","Sai tên đăng nhập hoặc mật khẩu.","misaid"],
+["103","InvalidAuthorisationBlocked","Tài khoản này đang bị khóa tạm thời, vui lòng thử lại sau 5 phút","Tài khoản bị khóa tạm do đăng nhập sai nhiều lần.","misaid"],
+["104","EmailIsNotActived","Email chưa được kích hoạt","Email chưa kích hoạt.","misaid"],
+["105","EmailIsUsed","Email đã được đăng ký tài khoản","Email đã có tài khoản.","misaid"],
+["106","PhoneIsNotActived","Số điện thoại chưa được kích hoạt","SĐT chưa kích hoạt.","misaid"],
+["107","PhoneIsUsed","Số điện thoại đã được đăng ký tài khoản","SĐT đã có tài khoản.","misaid"],
+["108","AccountIsNotActived","Tài khoản chưa được kích hoạt","Tài khoản chưa kích hoạt.","misaid"],
+["109","InvalidPassword","Mật khẩu phải có ít nhất 8 kí tự bao gồm kí tự chữ hoa, chữ thường, chữ số và kí tự đặc biệt","Mật khẩu yếu — không đạt chính sách.","misaid"],
+["110","InvalidScope","Scope không hợp lệ","Scope không hợp lệ.","misaid"],
+["111","InvalidAuthorisationCode","Mã xác nhận không chính xác","Mã xác nhận sai.","misaid"],
+["112","EmailOrPhoneNotFound","Số điện thoại hoặc email không tồn tại","Email/SĐT không tồn tại.","misaid"],
+["113","UserNotFound","Không tìm thấy người dùng","User không tồn tại trên MisaID.","misaid"],
+["114","ProcessFailed","Thao tác xử lý thất bại","Xử lý thất bại.","misaid"],
+["118","InvalidFormatEmailOrPhone","(email/SĐT sai định dạng)","Định dạng email/SĐT sai.","misaid"],
+["120","UserIsUsed","Người dùng này đã tồn tại","User đã tồn tại.","misaid"],
+["121","InvalidActionName","Tên Action không hợp lệ","Action name không hợp lệ.","misaid"],
+["122","OTPCodeSentToPhone","Mã xác nhận đã được gửi đến {0}...","OTP đã gửi tới SĐT (thông báo, không phải lỗi).","misaid"],
+["126","InvalidOldPassowrd","Mật khẩu không đúng","Mật khẩu cũ sai.","misaid"],
+["128","CreateAccountFail","(tạo tài khoản thất bại)","Tạo tài khoản MisaID thất bại.","misaid"],
+["129","InvalidFormatPhone","(SĐT sai định dạng)","Định dạng SĐT sai.","misaid"],
+["130","AccountNotActiveAndSetPassword","(tài khoản chưa kích hoạt, đã đặt mật khẩu)","Tài khoản chưa kích hoạt nhưng đã có mật khẩu.","misaid"],
+["131","AccountNotSetPassword","(tài khoản chưa đặt mật khẩu)","Tài khoản chưa đặt mật khẩu.","misaid"],
+["132","AccountNotActive","(tài khoản chưa kích hoạt)","Tài khoản chưa kích hoạt.","misaid"],
+["133","ChangePasswordFail","(đổi mật khẩu thất bại)","Đổi mật khẩu thất bại.","misaid"],
+["134","ChangePasswordSuccess","(đổi mật khẩu thành công)","Đổi mật khẩu thành công (trạng thái, không lỗi).","misaid"],
+["135","AccountIsActiveAndSetPassowrd","(tài khoản đã kích hoạt, đã đặt mật khẩu)","Tài khoản đã kích hoạt và có mật khẩu.","misaid"],
+["136","OTPCodeSentToMail","(OTP đã gửi tới email)","OTP đã gửi tới email (thông báo).","misaid"],
+["137","ConfirmCodeSentToPhone","(mã xác nhận đã gửi tới SĐT)","Mã xác nhận đã gửi SĐT (thông báo).","misaid"],
+["145","EnterOTPMoreThanTimes","(nhập OTP sai quá nhiều lần)","Nhập OTP sai vượt số lần — bị khóa tạm.","misaid"],
+["203","NewDevice","(thiết bị mới)","Đăng nhập từ thiết bị mới — cần xác thực thiết bị.","misaid"],
+["204","OldDeviceNotRemember","(thiết bị cũ chưa ghi nhớ)","Thiết bị đã từng đăng nhập nhưng chưa được ghi nhớ.","misaid"],
+["205","OldDeviceRemember","(thiết bị cũ đã ghi nhớ)","Thiết bị đã ghi nhớ — đăng nhập bình thường.","misaid"],
+["206","RemoteSigningFobidden","Không có quyền truy cập vào RemoteSigning","Tài khoản MisaID không có quyền dùng RemoteSigning.","misaid"],
+["502","BadRequest","(BadRequest)","Request không hợp lệ (MisaID).","misaid"],
+["503","InteralServer","Lỗi hệ thống","Lỗi hệ thống MisaID.","misaid"],
+["1000","InvalidHttpRequest","Http request không hợp lệ do không có token","Request thiếu token.","misaid"],
+["1001","ScopeIsNotMatched","Scope ở token không chính xác, không thể truy cập vào API","Token không có scope truy cập API này.","misaid"],
+["1002","TokenIsExpired","Token đã hết hạn","Token MisaID hết hạn.","misaid"],
+["1003","InvalidToken","Token không hợp lệ","Token MisaID không hợp lệ.","misaid"],
+["1004","TokenIsError","Token bị lỗi, không thể kiểm tra token","Token lỗi không kiểm tra được.","misaid"],
+["10000","Exception","(exception)","Exception MisaID.","misaid"],
+["10001","TimeOut","(timeout)","Gọi MisaID quá thời gian chờ.","misaid"],
+];
+
+const GROUPS = {
+  rmcore: "RMCore — mã chính (ErrorCode.cs)",
+  es: "Sync Sign — ký tự động (es*)",
+  v2: "ErrorCodeV2 — chuẩn VNPT (int)",
+  tct: "TCTErrorCode — TCT kết nối",
+  tcb: "TCB Callback Response",
+  adss: "ADSS/SAM passthrough",
+  misaid: "MisaID passthrough",
+};
+
+const tbody = document.getElementById('tbody');
+const searchInput = document.getElementById('search');
+const resultInfo = document.getElementById('resultInfo');
+
+function esc(s) { return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+
+function render() {
+  const q = searchInput.value.trim().toLowerCase();
+  const rows = DATA.filter(r => {
+    if (!q) return true;
+    return r.some(c => String(c).toLowerCase().includes(q));
+  });
+  let html = '';
+  let lastGroup = null;
+  for (const [code, name, msg, explain, group] of rows) {
+    if (group !== lastGroup) {
+      html += `<tr class="group-row"><td colspan="4">${GROUPS[group]}</td></tr>`;
+      lastGroup = group;
+    }
+    const isOk = code === 'e200' || code === '1' || code === '0' || code === '134';
+    const badge = isOk ? '<span class="badge ok">OK</span> ' : '<span class="badge err">ERR</span> ';
+    html += `<tr><td class="code">${badge}${esc(code)}</td><td class="name">${esc(name)}</td><td class="msg">${esc(msg)}</td><td class="explain">${esc(explain)}</td></tr>`;
+  }
+  if (!rows.length) html = '<tr><td colspan="4" class="empty">Không tìm thấy kết quả.</td></tr>';
+  tbody.innerHTML = html;
+  resultInfo.textContent = `${rows.length} / ${DATA.length} mã`;
+}
+
+searchInput.addEventListener('input', render);
+render();
+</script>
+</body>
+</html>
